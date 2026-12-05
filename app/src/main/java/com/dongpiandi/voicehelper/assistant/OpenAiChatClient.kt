@@ -27,15 +27,13 @@ import org.json.JSONObject
 class OpenAiChatClient(
     private val configProvider: () -> AssistantConfig,
     httpClient: OkHttpClient = OkHttpClient(),
-    private val attemptTimeoutsMs: List<Long> = DEFAULT_ATTEMPT_TIMEOUTS_MS,
-    private val models: List<String> = DEFAULT_MODELS,
     private val nowProvider: () -> Long = System::currentTimeMillis,
     private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
 ) {
     constructor(
         configStore: AssistantConfigStore,
         httpClient: OkHttpClient = OkHttpClient(),
-    ) : this({ configStore.get() }, httpClient, DEFAULT_ATTEMPT_TIMEOUTS_MS)
+    ) : this({ configStore.get() }, httpClient)
 
     private val httpClient =
         httpClient.newBuilder()
@@ -43,8 +41,6 @@ class OpenAiChatClient(
             .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .build()
-
-    private val candidateModels = models
 
     suspend fun complete(
         userPrompt: String,
@@ -70,54 +66,47 @@ class OpenAiChatClient(
                 return ChatResult(SAFE_CONFIGURATION_MESSAGE, "")
             }
 
-        for ((index, model) in candidateModels.withIndex()) {
-            currentCoroutineContext().ensureActive()
-            try {
-                val timeoutMs =
-                    attemptTimeoutsMs.getOrNull(index)
-                        ?: attemptTimeoutsMs.lastOrNull()
-                        ?: CALL_TIMEOUT_SECONDS * 1_000
-                val attemptNow = nowProvider()
-                val attemptZone = zoneIdProvider()
-                val attempt =
-                    withTimeoutOrNull(timeoutMs) {
-                        executeAttempt(
-                            endpoint = endpoint,
-                            config = config,
-                            model = model,
-                            userPrompt = userPrompt,
-                            history = history,
-                            nowEpochMs = attemptNow,
-                            zone = attemptZone,
-                        )
-                    }
-                if (attempt == null) {
-                    continue
-                }
-                val action =
-                    AssistantActionValidator.validateAt(
-                        action = attempt.action,
+        currentCoroutineContext().ensureActive()
+        try {
+            val attemptNow = nowProvider()
+            val attemptZone = zoneIdProvider()
+            val attempt =
+                withTimeoutOrNull(ATTEMPT_TIMEOUT_MS) {
+                    executeAttempt(
+                        endpoint = endpoint,
+                        config = config,
+                        model = MODEL,
+                        userPrompt = userPrompt,
+                        history = history,
                         nowEpochMs = attemptNow,
+                        zone = attemptZone,
                     )
-                if (attempt.actionRequested && action == null) {
-                    throw RetryableChatAttemptException()
                 }
-                return ChatResult(attempt.answer, model, attempt.usedWebSearch, action)
-            } catch (_: AuthenticationRejectedException) {
-                return ChatResult(SAFE_AUTH_MESSAGE, "")
-            } catch (_: TimeoutChatAttemptException) {
-                continue
-            } catch (_: RetryableChatAttemptException) {
-                continue
-            } catch (_: NonRetryableChatAttemptException) {
+            if (attempt == null) {
                 return ChatResult(SAFE_UNAVAILABLE_MESSAGE, "")
-            } catch (_: IOException) {
-                continue
-            } catch (_: JSONException) {
-                continue
             }
+            val action =
+                AssistantActionValidator.validateAt(
+                    action = attempt.action,
+                    nowEpochMs = attemptNow,
+                )
+            if (attempt.actionRequested && action == null) {
+                return ChatResult(SAFE_UNAVAILABLE_MESSAGE, "")
+            }
+            return ChatResult(attempt.answer, MODEL, attempt.usedWebSearch, action)
+        } catch (_: AuthenticationRejectedException) {
+            return ChatResult(SAFE_AUTH_MESSAGE, "")
+        } catch (_: TimeoutChatAttemptException) {
+            return ChatResult(SAFE_UNAVAILABLE_MESSAGE, "")
+        } catch (_: RetryableChatAttemptException) {
+            return ChatResult(SAFE_UNAVAILABLE_MESSAGE, "")
+        } catch (_: NonRetryableChatAttemptException) {
+            return ChatResult(SAFE_UNAVAILABLE_MESSAGE, "")
+        } catch (_: IOException) {
+            return ChatResult(SAFE_UNAVAILABLE_MESSAGE, "")
+        } catch (_: JSONException) {
+            return ChatResult(SAFE_UNAVAILABLE_MESSAGE, "")
         }
-        return ChatResult(SAFE_UNAVAILABLE_MESSAGE, "")
     }
 
     private suspend fun executeAttempt(
@@ -467,16 +456,12 @@ class OpenAiChatClient(
     }
 
     companion object {
-        @JvmField
-        val DEFAULT_MODELS: List<String> =
-            listOf(
-                "group/global-voice-helper",
-            )
+        const val MODEL = "group/global-voice-helper"
 
         const val CONNECT_TIMEOUT_SECONDS = 8L
         const val READ_TIMEOUT_SECONDS = 45L
         const val CALL_TIMEOUT_SECONDS = 50L
-        val DEFAULT_ATTEMPT_TIMEOUTS_MS: List<Long> = listOf(30_000L, 30_000L)
+        const val ATTEMPT_TIMEOUT_MS = 30_000L
         const val MAX_OUTPUT_TOKENS = 4_000
         const val MAX_SEARCH_CALLS = 2
         const val SEARCH_CONTEXT_SIZE = "medium"

@@ -1,9 +1,7 @@
 package com.dongpiandi.voicehelper.assistant
 
-import java.net.SocketTimeoutException
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -11,7 +9,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import okhttp3.Call
 import okhttp3.EventListener
-import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -43,7 +40,7 @@ class OpenAiChatClientTest {
     }
 
     @Test
-    fun successfulFirstModelSendsResponsesWebSearchRequest() = runBlocking {
+    fun singleModelSendsResponsesWebSearchRequest() = runBlocking {
         server.enqueue(successResponse("\"晴，适合出门。\""))
 
         val result =
@@ -55,15 +52,9 @@ class OpenAiChatClientTest {
                     ),
             ).complete("今天天气怎么样？")
 
-        assertEquals(ChatResult("晴，适合出门。", OpenAiChatClient.DEFAULT_MODELS[0]), result)
-        assertEquals(
-            listOf("group/global-voice-helper"),
-            OpenAiChatClient.DEFAULT_MODELS,
-        )
-        assertEquals(
-            listOf(30_000L, 30_000L),
-            OpenAiChatClient.DEFAULT_ATTEMPT_TIMEOUTS_MS,
-        )
+        assertEquals(ChatResult("晴，适合出门。", OpenAiChatClient.MODEL), result)
+        assertEquals("group/global-voice-helper", OpenAiChatClient.MODEL)
+        assertEquals(30_000L, OpenAiChatClient.ATTEMPT_TIMEOUT_MS)
         assertEquals(1, server.requestCount)
 
         val request = requireRequest()
@@ -200,7 +191,7 @@ class OpenAiChatClientTest {
     }
 
     @Test
-    fun fallbackStatusesRetryTheSecondModel() {
+    fun fallbackStatusesReturnUnavailableWithoutASecondRequest() {
         val statuses =
             listOf(
                 400,
@@ -212,38 +203,32 @@ class OpenAiChatClientTest {
                 429,
                 500,
                 503,
+                504,
             )
         statuses.forEach { status ->
             val isolated = MockWebServer()
             isolated.start()
             try {
                 isolated.enqueue(MockResponse().setResponseCode(status).setBody("private detail"))
-                isolated.enqueue(successResponse("\"fallback answer\""))
+                isolated.enqueue(successResponse("\"must not run\""))
 
                 val result =
                     runBlocking {
                         newClient(
                             config = config(serverUrl = isolated.url("/").toString()),
-                            models = listOf("test-primary", "test-secondary"),
                         ).complete("question")
                     }
 
-                assertEquals("fallback answer", result.answer)
-                assertEquals("test-secondary", result.model)
-                assertEquals(2, isolated.requestCount)
-                val first = isolated.takeRequest(2, TimeUnit.SECONDS)
-                val second = isolated.takeRequest(2, TimeUnit.SECONDS)
-                assertNotNull(first)
-                assertNotNull(second)
-                assertEquals("/v1/responses", first!!.path)
-                assertEquals("/v1/responses", second!!.path)
+                assertEquals(OpenAiChatClient.SAFE_UNAVAILABLE_MESSAGE, result.answer)
+                assertEquals("", result.model)
+                assertEquals(1, isolated.requestCount)
+                assertFalse(result.answer.contains("private detail"))
+                val request = isolated.takeRequest(2, TimeUnit.SECONDS)
+                assertNotNull(request)
+                assertEquals("/v1/responses", request!!.path)
                 assertEquals(
-                    "test-primary",
-                    JSONObject(first.body.readUtf8()).getString("model"),
-                )
-                assertEquals(
-                    "test-secondary",
-                    JSONObject(second.body.readUtf8()).getString("model"),
+                    "group/global-voice-helper",
+                    JSONObject(request.body.readUtf8()).getString("model"),
                 )
             } finally {
                 isolated.shutdown()
@@ -252,49 +237,17 @@ class OpenAiChatClientTest {
     }
 
     @Test
-    fun networkFailureRetriesTheSecondModel() = runBlocking {
+    fun networkFailureReturnsUnavailableWithoutASecondRequest() = runBlocking {
         server.enqueue(
             MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST),
         )
-        server.enqueue(successResponse("\"network fallback\""))
+        server.enqueue(successResponse("\"must not run\""))
 
-        val result =
-            newClient(models = listOf("test-primary", "test-secondary"))
-                .complete("question")
+        val result = newClient().complete("question")
 
-        assertEquals("network fallback", result.answer)
-        assertEquals("test-secondary", result.model)
-        assertEquals(2, server.requestCount)
-    }
-
-    @Test
-    fun timeoutFailureRetriesTheSecondModel() = runBlocking {
-        val attempts = AtomicInteger()
-        val timeout =
-            Interceptor { chain ->
-                if (attempts.incrementAndGet() == 1) {
-                    throw SocketTimeoutException("private timeout detail")
-                }
-                chain.proceed(chain.request())
-            }
-        val httpClient =
-            OkHttpClient.Builder()
-                .addInterceptor(timeout)
-                .retryOnConnectionFailure(false)
-                .build()
-        server.enqueue(successResponse("\"timeout fallback\""))
-
-        val result =
-            newClient(
-                httpClient = httpClient,
-                models = listOf("test-primary", "test-secondary"),
-            ).complete("question")
-
-        assertEquals("timeout fallback", result.answer)
-        assertEquals("test-secondary", result.model)
-        assertEquals(2, attempts.get())
+        assertEquals(OpenAiChatClient.SAFE_UNAVAILABLE_MESSAGE, result.answer)
+        assertEquals("", result.model)
         assertEquals(1, server.requestCount)
-        assertFalse(result.answer.contains("private timeout detail"))
     }
 
     @Test
@@ -302,10 +255,7 @@ class OpenAiChatClientTest {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
 
         val result =
-            newClient(
-                attemptTimeoutsMs = listOf(150L, 2_000L),
-                models = listOf("test-primary"),
-            ).complete("question")
+            newClient().complete("question")
 
         assertEquals(OpenAiChatClient.SAFE_UNAVAILABLE_MESSAGE, result.answer)
         assertEquals("", result.model)
@@ -317,8 +267,7 @@ class OpenAiChatClientTest {
         server.enqueue(MockResponse().setResponseCode(504).setBody("private timeout detail"))
 
         val result =
-            newClient(models = listOf("test-primary"))
-                .complete("question")
+            newClient().complete("question")
 
         assertEquals(OpenAiChatClient.SAFE_UNAVAILABLE_MESSAGE, result.answer)
         assertEquals("", result.model)
@@ -332,8 +281,7 @@ class OpenAiChatClientTest {
         server.enqueue(successResponse("\"must not run\""))
 
         val result =
-            newClient(models = listOf("test-primary"))
-                .complete("question")
+            newClient().complete("question")
 
         assertEquals(OpenAiChatClient.SAFE_UNAVAILABLE_MESSAGE, result.answer)
         assertEquals("", result.model)
@@ -342,75 +290,49 @@ class OpenAiChatClientTest {
     }
 
     @Test
-    fun slowFirstAttemptFallsBackWithoutWaitingForTheGlobalCallTimeout() = runBlocking {
-        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
-        server.enqueue(successResponse("\"fast fallback\""))
-
-        val startedAt = System.nanoTime()
-        val result =
-            newClient(
-                attemptTimeoutsMs = listOf(150L, 2_000L),
-                models = listOf("test-primary", "test-secondary"),
-            )
-                .complete("question")
-        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
-
-        assertEquals("fast fallback", result.answer)
-        assertEquals("test-secondary", result.model)
-        assertEquals(2, server.requestCount)
-        assertTrue("fallback took ${elapsedMs}ms", elapsedMs < 2_000L)
-    }
-
-    @Test
-    fun emptyMessageRetriesTheSecondModel() = runBlocking {
+    fun emptyMessageReturnsUnavailableWithoutASecondRequest() = runBlocking {
         server.enqueue(successResponse("\"   \""))
-        server.enqueue(successResponse("\"second answer\""))
+        server.enqueue(successResponse("\"must not run\""))
 
-        val result =
-            newClient(models = listOf("test-primary", "test-secondary"))
-                .complete("question")
+        val result = newClient().complete("question")
 
-        assertEquals("second answer", result.answer)
-        assertEquals("test-secondary", result.model)
-        assertEquals(2, server.requestCount)
+        assertEquals(OpenAiChatClient.SAFE_UNAVAILABLE_MESSAGE, result.answer)
+        assertEquals("", result.model)
+        assertEquals(1, server.requestCount)
     }
 
     @Test
-    fun invalidJsonRetriesTheSecondModel() = runBlocking {
+    fun invalidJsonReturnsUnavailableWithoutASecondRequest() = runBlocking {
         server.enqueue(
             MockResponse()
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
                 .setBody("{not-json"),
         )
-        server.enqueue(successResponse("\"second answer\""))
+        server.enqueue(successResponse("\"must not run\""))
 
-        val result =
-            newClient(models = listOf("test-primary", "test-secondary"))
-                .complete("question")
+        val result = newClient().complete("question")
 
-        assertEquals("second answer", result.answer)
-        assertEquals("test-secondary", result.model)
-        assertEquals(2, server.requestCount)
+        assertEquals(OpenAiChatClient.SAFE_UNAVAILABLE_MESSAGE, result.answer)
+        assertEquals("", result.model)
+        assertEquals(1, server.requestCount)
     }
 
     @Test
-    fun invalidResponsesShapeRetriesTheSecondModel() = runBlocking {
+    fun invalidResponsesShapeReturnsUnavailableWithoutASecondRequest() = runBlocking {
         server.enqueue(
             MockResponse()
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
                 .setBody("""{"status":"completed","output":[]}"""),
         )
-        server.enqueue(successResponse("\"second answer\""))
+        server.enqueue(successResponse("\"must not run\""))
 
-        val result =
-            newClient(models = listOf("test-primary", "test-secondary"))
-                .complete("question")
+        val result = newClient().complete("question")
 
-        assertEquals("second answer", result.answer)
-        assertEquals("test-secondary", result.model)
-        assertEquals(2, server.requestCount)
+        assertEquals(OpenAiChatClient.SAFE_UNAVAILABLE_MESSAGE, result.answer)
+        assertEquals("", result.model)
+        assertEquals(1, server.requestCount)
     }
 
     @Test
@@ -442,17 +364,15 @@ class OpenAiChatClientTest {
     }
 
     @Test
-    fun bothModelsFailingReturnsOnlyTheSafeSummary() = runBlocking {
+    fun serverFailuresReturnOnlyTheSafeSummary() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(500).setBody("private response one"))
         server.enqueue(MockResponse().setResponseCode(503).setBody("private response two"))
 
-        val result =
-            newClient(models = listOf("test-primary", "test-secondary"))
-                .complete("question")
+        val result = newClient().complete("question")
 
         assertEquals(OpenAiChatClient.SAFE_UNAVAILABLE_MESSAGE, result.answer)
         assertEquals("", result.model)
-        assertEquals(2, server.requestCount)
+        assertEquals(1, server.requestCount)
         assertFalse(result.answer.contains("private response"))
     }
 
@@ -499,7 +419,7 @@ class OpenAiChatClientTest {
         val result = newClient().complete("question")
 
         assertEquals("你好", result.answer)
-        assertEquals(OpenAiChatClient.DEFAULT_MODELS[0], result.model)
+        assertEquals(OpenAiChatClient.MODEL, result.model)
         assertTrue(result.usedWebSearch)
         assertFalse(result.answer.contains("private reasoning"))
     }
@@ -517,7 +437,7 @@ class OpenAiChatClientTest {
         val result = newClient().complete("question")
 
         assertEquals("直接回答", result.answer)
-        assertEquals(OpenAiChatClient.DEFAULT_MODELS[0], result.model)
+        assertEquals(OpenAiChatClient.MODEL, result.model)
         assertEquals(1, server.requestCount)
     }
 
@@ -639,7 +559,7 @@ class OpenAiChatClientTest {
     }
 
     @Test
-    fun expiredScheduledActionRetriesAnotherModelInsteadOfBookingIt() = runBlocking {
+    fun expiredScheduledActionIsNotBooked() = runBlocking {
         server.enqueue(
             plainAnswerResponse(
                 """
@@ -655,20 +575,18 @@ class OpenAiChatClientTest {
                 """.trimIndent(),
             ),
         )
-        server.enqueue(successResponse("\"第二个回答\""))
+        server.enqueue(successResponse("\"must not run\""))
 
-        val result =
-            newClient(models = listOf("test-primary", "test-secondary"))
-                .complete("明天提醒我")
+        val result = newClient().complete("明天提醒我")
 
-        assertEquals("第二个回答", result.answer)
-        assertEquals("test-secondary", result.model)
+        assertEquals(OpenAiChatClient.SAFE_UNAVAILABLE_MESSAGE, result.answer)
+        assertEquals("", result.model)
         assertNull(result.action)
-        assertEquals(2, server.requestCount)
+        assertEquals(1, server.requestCount)
     }
 
     @Test
-    fun unknownModelActionRetriesInsteadOfReturningAConfirmation() = runBlocking {
+    fun unknownModelActionReturnsUnavailableInsteadOfAConfirmation() = runBlocking {
         server.enqueue(
             plainAnswerResponse(
                 """
@@ -681,15 +599,13 @@ class OpenAiChatClientTest {
                 """.trimIndent(),
             ),
         )
-        server.enqueue(successResponse("\"普通回答\""))
+        server.enqueue(successResponse("\"must not run\""))
 
-        val result =
-            newClient(models = listOf("test-primary", "test-secondary"))
-                .complete("帮我处理一下")
+        val result = newClient().complete("帮我处理一下")
 
-        assertEquals("普通回答", result.answer)
+        assertEquals(OpenAiChatClient.SAFE_UNAVAILABLE_MESSAGE, result.answer)
         assertNull(result.action)
-        assertEquals(2, server.requestCount)
+        assertEquals(1, server.requestCount)
     }
 
     @Test
@@ -749,7 +665,7 @@ class OpenAiChatClientTest {
         val description =
             ChatResult(
                 answer = "private model response",
-                model = OpenAiChatClient.DEFAULT_MODELS[0],
+                model = OpenAiChatClient.MODEL,
                 action =
                     AssistantAction.ScheduleReminder(
                         triggerAtEpochMs = 1_800_000_000_000L,
@@ -814,16 +730,12 @@ class OpenAiChatClientTest {
             OkHttpClient.Builder()
                 .retryOnConnectionFailure(false)
                 .build(),
-        attemptTimeoutsMs: List<Long> = OpenAiChatClient.DEFAULT_ATTEMPT_TIMEOUTS_MS,
-        models: List<String> = OpenAiChatClient.DEFAULT_MODELS,
         nowEpochMs: Long = FIXED_NOW_EPOCH_MS,
         zoneId: ZoneId = FIXED_ZONE,
     ): OpenAiChatClient =
         OpenAiChatClient(
             configProvider = { config },
             httpClient = httpClient,
-            attemptTimeoutsMs = attemptTimeoutsMs,
-            models = models,
             nowProvider = { nowEpochMs },
             zoneIdProvider = { zoneId },
         )

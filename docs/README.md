@@ -12,8 +12,8 @@
    测试数据与选型结论。
 5. [ADR-0001](architecture/adr/0001-independent-global-helper.md)：为什么采用独立
    helper，而不是绑定单个业务 App 或修改固件。
-6. [ADR-0002：模型超时兜底](architecture/adr/0002-timeout-fallback-model.md)：为什么
-   只在超时时切换到 `group/free`。
+6. [ADR-0002：单模型与超时行为](architecture/adr/0002-single-model.md)：为什么
+   只保留一个模型、不再做自动兜底。
 7. [ADR-0003](architecture/adr/0003-scheduled-live-football.md)：为什么用
    `AlarmManager` 和透明启动页实现定时足球直播。
 8. [ADR-0004：模型选择定时动作与通用提醒](architecture/adr/0004-model-selected-scheduled-actions.md)：

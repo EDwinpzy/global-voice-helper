@@ -1,7 +1,6 @@
 package com.dongpiandi.voicehelper.assistant
 
 import java.io.IOException
-import java.net.SocketTimeoutException
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -30,7 +29,6 @@ class OpenAiChatClient(
     httpClient: OkHttpClient = OkHttpClient(),
     private val attemptTimeoutsMs: List<Long> = DEFAULT_ATTEMPT_TIMEOUTS_MS,
     private val models: List<String> = DEFAULT_MODELS,
-    private val timeoutFallbackModel: String = TIMEOUT_FALLBACK_MODEL,
     private val nowProvider: () -> Long = System::currentTimeMillis,
     private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
 ) {
@@ -46,10 +44,7 @@ class OpenAiChatClient(
             .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .build()
 
-    private val timeoutFallbackModels =
-        if (timeoutFallbackModel.isBlank()) emptyList() else listOf(timeoutFallbackModel)
-    private val candidateModels = models + timeoutFallbackModels
-    private val timeoutFallbackIndex = models.size
+    private val candidateModels = models
 
     suspend fun complete(
         userPrompt: String,
@@ -75,10 +70,8 @@ class OpenAiChatClient(
                 return ChatResult(SAFE_CONFIGURATION_MESSAGE, "")
             }
 
-        var timedOut = false
         for ((index, model) in candidateModels.withIndex()) {
             currentCoroutineContext().ensureActive()
-            if (index >= timeoutFallbackIndex && !timedOut) continue
             try {
                 val timeoutMs =
                     attemptTimeoutsMs.getOrNull(index)
@@ -99,7 +92,6 @@ class OpenAiChatClient(
                         )
                     }
                 if (attempt == null) {
-                    timedOut = true
                     continue
                 }
                 val action =
@@ -114,13 +106,12 @@ class OpenAiChatClient(
             } catch (_: AuthenticationRejectedException) {
                 return ChatResult(SAFE_AUTH_MESSAGE, "")
             } catch (_: TimeoutChatAttemptException) {
-                timedOut = true
+                continue
             } catch (_: RetryableChatAttemptException) {
                 continue
             } catch (_: NonRetryableChatAttemptException) {
                 return ChatResult(SAFE_UNAVAILABLE_MESSAGE, "")
-            } catch (error: IOException) {
-                if (isTimeoutFailure(error)) timedOut = true
+            } catch (_: IOException) {
                 continue
             } catch (_: JSONException) {
                 continue
@@ -471,11 +462,6 @@ class OpenAiChatClient(
             status == 429 ||
             status in 500..599
 
-    private fun isTimeoutFailure(error: IOException): Boolean =
-        error is SocketTimeoutException ||
-            error.javaClass.simpleName.contains("Timeout", ignoreCase = true) ||
-            error.message?.contains("timeout", ignoreCase = true) == true
-
     private fun CancellableContinuation<AttemptAnswer>.resumeFailure(error: Throwable) {
         if (isActive) resumeWithException(error)
     }
@@ -484,10 +470,9 @@ class OpenAiChatClient(
         @JvmField
         val DEFAULT_MODELS: List<String> =
             listOf(
-                "workbuddy/deepseek-v4.1-flash",
+                "group/global-voice-helper",
             )
 
-        const val TIMEOUT_FALLBACK_MODEL = "group/free"
         const val CONNECT_TIMEOUT_SECONDS = 8L
         const val READ_TIMEOUT_SECONDS = 45L
         const val CALL_TIMEOUT_SECONDS = 50L

@@ -57,10 +57,9 @@ class OpenAiChatClientTest {
 
         assertEquals(ChatResult("晴，适合出门。", OpenAiChatClient.DEFAULT_MODELS[0]), result)
         assertEquals(
-            listOf("workbuddy/deepseek-v4.1-flash"),
+            listOf("group/global-voice-helper"),
             OpenAiChatClient.DEFAULT_MODELS,
         )
-        assertEquals("group/free", OpenAiChatClient.TIMEOUT_FALLBACK_MODEL)
         assertEquals(
             listOf(30_000L, 30_000L),
             OpenAiChatClient.DEFAULT_ATTEMPT_TIMEOUTS_MS,
@@ -72,7 +71,7 @@ class OpenAiChatClientTest {
         assertEquals("/v1/responses", request.path)
         assertEquals("Bearer secret-token", request.getHeader("Authorization"))
         val body = JSONObject(request.body.readUtf8())
-        assertEquals("workbuddy/deepseek-v4.1-flash", body.getString("model"))
+        assertEquals("group/global-voice-helper", body.getString("model"))
         assertTrue(body.getString("instructions").contains("回答简洁。"))
         assertTrue(body.getString("instructions").contains("web_search"))
         assertTrue(body.getString("instructions").contains("必须使用阿拉伯数字"))
@@ -299,9 +298,8 @@ class OpenAiChatClientTest {
     }
 
     @Test
-    fun coroutineTimeoutUsesTheFreeFallbackModel() = runBlocking {
+    fun coroutineTimeoutReturnsUnavailableWithoutASecondRequest() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
-        server.enqueue(successResponse("\"timeout fallback\""))
 
         val result =
             newClient(
@@ -309,42 +307,27 @@ class OpenAiChatClientTest {
                 models = listOf("test-primary"),
             ).complete("question")
 
-        assertEquals("timeout fallback", result.answer)
-        assertEquals(OpenAiChatClient.TIMEOUT_FALLBACK_MODEL, result.model)
-        assertEquals(2, server.requestCount)
-        val first = checkNotNull(server.takeRequest(2, TimeUnit.SECONDS))
-        val fallback = checkNotNull(server.takeRequest(2, TimeUnit.SECONDS))
-        assertEquals("test-primary", JSONObject(first.body.readUtf8()).getString("model"))
-        assertEquals(
-            OpenAiChatClient.TIMEOUT_FALLBACK_MODEL,
-            JSONObject(fallback.body.readUtf8()).getString("model"),
-        )
+        assertEquals(OpenAiChatClient.SAFE_UNAVAILABLE_MESSAGE, result.answer)
+        assertEquals("", result.model)
+        assertEquals(1, server.requestCount)
     }
 
     @Test
-    fun httpTimeoutStatusUsesTheFreeFallbackModel() = runBlocking {
+    fun httpTimeoutStatusReturnsUnavailableWithoutASecondRequest() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(504).setBody("private timeout detail"))
-        server.enqueue(successResponse("\"timeout fallback\""))
 
         val result =
             newClient(models = listOf("test-primary"))
                 .complete("question")
 
-        assertEquals("timeout fallback", result.answer)
-        assertEquals(OpenAiChatClient.TIMEOUT_FALLBACK_MODEL, result.model)
-        assertEquals(2, server.requestCount)
-        val first = checkNotNull(server.takeRequest(2, TimeUnit.SECONDS))
-        val fallback = checkNotNull(server.takeRequest(2, TimeUnit.SECONDS))
-        assertEquals("test-primary", JSONObject(first.body.readUtf8()).getString("model"))
-        assertEquals(
-            OpenAiChatClient.TIMEOUT_FALLBACK_MODEL,
-            JSONObject(fallback.body.readUtf8()).getString("model"),
-        )
+        assertEquals(OpenAiChatClient.SAFE_UNAVAILABLE_MESSAGE, result.answer)
+        assertEquals("", result.model)
+        assertEquals(1, server.requestCount)
         assertFalse(result.answer.contains("private timeout detail"))
     }
 
     @Test
-    fun nonTimeoutRetryableFailureDoesNotUseTheFreeFallbackModel() = runBlocking {
+    fun nonTimeoutRetryableFailureReturnsUnavailableWithoutASecondRequest() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(500).setBody("private error"))
         server.enqueue(successResponse("\"must not run\""))
 
@@ -780,7 +763,7 @@ class OpenAiChatClientTest {
         assertFalse(description.contains("private model response"))
         assertFalse(description.contains("private reminder"))
         assertFalse(description.contains("private query"))
-        assertTrue(description.contains("workbuddy/deepseek-v4.1-flash"))
+        assertTrue(description.contains("group/global-voice-helper"))
         assertTrue(description.contains("ScheduleReminder"))
     }
 
@@ -833,7 +816,6 @@ class OpenAiChatClientTest {
                 .build(),
         attemptTimeoutsMs: List<Long> = OpenAiChatClient.DEFAULT_ATTEMPT_TIMEOUTS_MS,
         models: List<String> = OpenAiChatClient.DEFAULT_MODELS,
-        timeoutFallbackModel: String = OpenAiChatClient.TIMEOUT_FALLBACK_MODEL,
         nowEpochMs: Long = FIXED_NOW_EPOCH_MS,
         zoneId: ZoneId = FIXED_ZONE,
     ): OpenAiChatClient =
@@ -842,7 +824,6 @@ class OpenAiChatClientTest {
             httpClient = httpClient,
             attemptTimeoutsMs = attemptTimeoutsMs,
             models = models,
-            timeoutFallbackModel = timeoutFallbackModel,
             nowProvider = { nowEpochMs },
             zoneIdProvider = { zoneId },
         )

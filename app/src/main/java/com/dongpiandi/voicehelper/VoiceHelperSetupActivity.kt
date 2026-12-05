@@ -179,8 +179,7 @@ class VoiceHelperSetupActivity : Activity() {
         column.addView(
             text(
                 value =
-                    "默认模型为 workbuddy/deepseek-v4.1-flash，" +
-                        "仅超时时使用 group/free 兜底；" +
+                    "模型为 group/global-voice-helper，不做自动兜底；" +
                         "请求使用 Responses API 并启用 " +
                         "最多两次 web_search，密钥不会写入安装包或日志。",
                 size = 16f,

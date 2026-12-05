@@ -13,7 +13,7 @@ class ModelBenchmarkPolicyTest {
     fun benchmarkTargetsTheRequestedModelsInOrder() {
         assertEquals(
             listOf(
-                "workbuddy/deepseek-v4.1-flash",
+                "group/global-voice-helper",
             ),
             ModelBenchmarkPolicy.MODELS,
         )
@@ -40,12 +40,12 @@ class ModelBenchmarkPolicyTest {
     fun requestUsesTheProductionResponsesShape() {
         val body =
             ModelBenchmarkPolicy.buildRequestJson(
-                model = "workbuddy/deepseek-v4.1-flash",
+                model = "group/global-voice-helper",
                 prompt = "只回答收到",
                 systemPrompt = "自定义回答要求",
             )
 
-        assertEquals("workbuddy/deepseek-v4.1-flash", body.getString("model"))
+        assertEquals("group/global-voice-helper", body.getString("model"))
         assertFalse(body.getBoolean("stream"))
         assertFalse(body.getBoolean("store"))
         assertEquals(ModelBenchmarkPolicy.MAX_OUTPUT_TOKENS, body.getInt("max_output_tokens"))

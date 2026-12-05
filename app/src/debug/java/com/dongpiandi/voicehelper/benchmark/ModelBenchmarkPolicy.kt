@@ -12,7 +12,7 @@ internal data class ModelBenchmarkAnswer(
 internal object ModelBenchmarkPolicy {
     val MODELS: List<String> =
         listOf(
-            "workbuddy/deepseek-v4.1-flash",
+            "group/global-voice-helper",
         )
 
     const val DEFAULT_ROUNDS = 5

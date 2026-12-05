@@ -5,7 +5,7 @@
 
 GitHub 仓库：<https://github.com/EDwinpzy/global-voice-helper>
 
-当前状态：正式版 `1.6`（`versionCode 7`），主要在坚果 S621（Android 13）上
+当前状态：正式版 `1.7`（`versionCode 8`），主要在坚果 S621（Android 13）上
 验证。原厂识别依赖 `com.jmgo.ai.voice`，32 位 ABI 要求依赖具体固件。
 
 ## 功能

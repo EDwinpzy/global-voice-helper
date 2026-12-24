@@ -182,22 +182,19 @@ class VoiceGatewayService : AccessibilityService() {
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (Build.VERSION.SDK_INT < 33) return false
+        val voiceKey = isVoiceKey(event)
+        if (!voiceKey && event.keyCode != KeyEvent.KEYCODE_BACK) return false
         if (deactivateIfConflictingDictationEnabled()) return false
-        Log.i(
-            TAG,
-            "key=${event.keyCode} scan=${event.scanCode} action=${event.action} " +
-                "ime=${hasVisibleInputMethod()} editorAttached=${activeEditor() != null} " +
-                "windows=${windowSignature()}",
-        )
         val assistantController = assistant
-
-        syncVendorRouteNow()
         if (assistantController?.onNavigationKeyEvent(event) == true) return true
-        if (!isVoiceKey(event)) return false
+        if (!voiceKey) return false
 
+        Log.i(TAG, "key=${event.keyCode} scan=${event.scanCode} action=${event.action}")
         when (event.action) {
             KeyEvent.ACTION_DOWN -> {
-                val existing = voiceKeyRoute.owner
+                // Repeated downs belong to the original route even after the IME hides.
+                voiceKeyRoute.owner?.let { return dispatchVoiceKey(it, event) }
+                syncVendorRouteNow()
                 val editorAttached = activeEditor() != null
                 val inputMethodVisible = hasVisibleInputMethod()
                 val mode =
@@ -206,7 +203,7 @@ class VoiceGatewayService : AccessibilityService() {
                         inputMethodVisible = inputMethodVisible,
                     )
                 val route =
-                    existing ?: when (mode) {
+                    when (mode) {
                         VoiceMode.DICTATION -> VoiceRoute.DICTATION
                         VoiceMode.ASSISTANT -> VoiceRoute.ASSISTANT
                     }
@@ -216,7 +213,7 @@ class VoiceGatewayService : AccessibilityService() {
                         "ime=$inputMethodVisible",
                 )
                 val handled = dispatchVoiceKey(route, event)
-                if (handled && existing == null) voiceKeyRoute.claim(route)
+                if (handled) voiceKeyRoute.claim(route)
                 return handled
             }
             KeyEvent.ACTION_UP -> {
@@ -468,11 +465,6 @@ class VoiceGatewayService : AccessibilityService() {
         runCatching { unregisterReceiver(vendorVoiceReceiver) }
         vendorReceiverRegistered = false
     }
-
-    private fun windowSignature(): String =
-        runCatching {
-            windows.joinToString(separator = ",") { "${it.type}:${it.isActive}" }
-        }.getOrElse { "error:${it.javaClass.simpleName}" }
 
     private fun deactivateIfConflictingDictationEnabled(): Boolean {
         if (!VoiceHelperAccess.conflictingDictationEnabled(this)) return false

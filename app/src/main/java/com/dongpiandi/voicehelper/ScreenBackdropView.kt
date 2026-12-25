@@ -9,18 +9,20 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
 import android.view.View
+import kotlin.math.roundToInt
 
 /** Cached full-screen backdrop. The expensive blur is rendered once per voice session. */
 @SuppressLint("ViewConstructor")
 internal class ScreenBackdropView(
     context: Context,
-    private val screenWidth: Int,
-    private val screenHeight: Int,
+    screenWidth: Int,
+    screenHeight: Int,
 ) : View(context) {
     private val bitmapPaint =
         Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
@@ -34,7 +36,7 @@ internal class ScreenBackdropView(
         )
 
     private var backdropBitmap: Bitmap? = null
-    private var backdropEffect: RenderEffect? = null
+    private val blur = BackdropSize.forScreen(screenWidth, screenHeight)
     private var backdropNode: RenderNode? = null
 
     init {
@@ -62,8 +64,8 @@ internal class ScreenBackdropView(
     fun setBackdrop(bitmap: Bitmap) {
         clearBackdrop()
         backdropBitmap = bitmap
-        val width = screenWidth.coerceAtLeast(1)
-        val height = screenHeight.coerceAtLeast(1)
+        val width = blur.width
+        val height = blur.height
         val colorMatrix =
             ColorMatrix().apply {
                 setSaturation(0.76f)
@@ -77,25 +79,27 @@ internal class ScreenBackdropView(
             RenderEffect.createColorFilterEffect(
                 ColorMatrixColorFilter(colorMatrix),
                 RenderEffect.createBlurEffect(
-                    34f,
-                    34f,
+                    34f / blur.scaleX,
+                    34f / blur.scaleY,
                     Shader.TileMode.CLAMP,
                 ),
             )
-        backdropEffect = effect
         backdropNode =
             RenderNode("voice-helper-screen-backdrop").also { node ->
                 node.setPosition(0, 0, width, height)
+                node.pivotX = 0f
+                node.pivotY = 0f
+                node.scaleX = blur.scaleX
+                node.scaleY = blur.scaleY
                 node.setRenderEffect(effect)
                 val recording = node.beginRecording(width, height)
-                recording.drawBitmap(bitmap, null, destination, bitmapPaint)
+                recording.drawBitmap(bitmap, null, Rect(0, 0, width, height), bitmapPaint)
                 node.endRecording()
             }
         invalidate()
     }
 
     fun clearBackdrop() {
-        backdropEffect = null
         backdropNode?.discardDisplayList()
         backdropNode = null
         backdropBitmap?.recycle()
@@ -105,7 +109,21 @@ internal class ScreenBackdropView(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        backdropNode?.let(canvas::drawRenderNode)
+        if (canvas.isHardwareAccelerated) backdropNode?.let(canvas::drawRenderNode)
         canvas.drawRect(destination, scrimPaint)
+    }
+}
+
+// Blur fewer pixels, then scale the node back to cover the exact screen bounds.
+internal data class BackdropSize(val width: Int, val height: Int, val scaleX: Float, val scaleY: Float) {
+    companion object {
+        fun forScreen(screenWidth: Int, screenHeight: Int): BackdropSize {
+            val w = screenWidth.coerceAtLeast(1)
+            val h = screenHeight.coerceAtLeast(1)
+            val ratio = minOf(1f, 960f / maxOf(w, h))
+            val width = (w * ratio).roundToInt().coerceAtLeast(1)
+            val height = (h * ratio).roundToInt().coerceAtLeast(1)
+            return BackdropSize(width, height, w.toFloat() / width, h.toFloat() / height)
+        }
     }
 }

@@ -41,7 +41,6 @@ import android.view.View
 import android.view.WindowManager
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
-import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -61,14 +60,9 @@ internal class VoiceAssistantOverlay(
 ) {
     private val windowManager = service.getSystemService(WindowManager::class.java)
     private val main = Handler(Looper.getMainLooper())
-    private val screenCaptureExecutor =
-        Executors.newSingleThreadExecutor { task ->
-            Thread(task, "voice-helper-screen-blur").apply { isDaemon = true }
-        }
     private var root: MistGlassIslandView? = null
     private var rootHasAttached = false
     private var screenBackdrop: ScreenBackdropView? = null
-    private var screenBackdropAnimator: ValueAnimator? = null
     private var screenCaptureGeneration = 0
     private var screenBlurActive = false
     private var exitAnimator: Animator? = null
@@ -272,7 +266,6 @@ internal class VoiceAssistantOverlay(
     fun close() {
         attachRequest++
         releaseIdleWindows()
-        screenCaptureExecutor.shutdownNow()
     }
 
     private fun releaseIdleWindows() {
@@ -294,9 +287,12 @@ internal class VoiceAssistantOverlay(
 
     private fun beginScreenBlurSession() {
         if (screenBlurActive) return
-        screenBlurActive = true
-        ensureScreenBackdrop()
+        // Start capture before adding either window. Its callback runs on the main
+        // executor after this method returns, so it cannot race the window attachment.
         captureScreenBackdrop()
+        ensureScreenBackdrop()
+        if (screenBackdrop == null) return
+        screenBlurActive = true
         animateScreenBackdropTo(1f, BACKDROP_ENTER_MS)
     }
 
@@ -351,42 +347,31 @@ internal class VoiceAssistantOverlay(
         runCatching {
             service.takeScreenshot(
                 Display.DEFAULT_DISPLAY,
-                screenCaptureExecutor,
+                service.mainExecutor,
                 object : AccessibilityService.TakeScreenshotCallback {
                     override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
-                        val buffer = screenshot.hardwareBuffer
-                        val software =
-                            runCatching decodeBackdrop@{
-                                val hardwareBitmap =
-                                    Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
-                                        ?: return@decodeBackdrop null
-                                val copy =
-                                    hardwareBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                                        ?: return@decodeBackdrop null
-                                scaleBackdrop(copy)
-                            }.getOrNull()
-                        buffer.close()
-                        if (software == null) {
-                            Log.w(TAG, "screen backdrop decode failed")
-                            return
-                        }
-                        main.post {
-                            if (generation != screenCaptureGeneration || !screenBlurActive) {
-                                software.recycle()
-                                return@post
+                        // RenderNode can sample the hardware buffer directly. Always close the
+                        // screenshot handle, including callbacks arriving after dismiss/close.
+                        screenshot.hardwareBuffer.use { buffer ->
+                            if (generation != screenCaptureGeneration || !screenBlurActive) return
+                            val view = screenBackdrop ?: return
+                            try {
+                                val bitmap = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                                if (bitmap == null) {
+                                    Log.w(TAG, "screen backdrop unavailable")
+                                    return
+                                }
+                                view.setBackdrop(bitmap)
+                                Log.i(
+                                    TAG,
+                                    "screen backdrop ready captureMs=" +
+                                        "${SystemClock.uptimeMillis() - startedAt} " +
+                                        "size=${bitmap.width}x${bitmap.height}",
+                                )
+                            } catch (error: RuntimeException) {
+                                view.clearBackdrop()
+                                Log.w(TAG, "screen backdrop failed: ${error.javaClass.simpleName}")
                             }
-                            val view = screenBackdrop
-                            if (view == null) {
-                                software.recycle()
-                                return@post
-                            }
-                            view.setBackdrop(software)
-                            Log.i(
-                                TAG,
-                                "screen backdrop ready captureMs=" +
-                                    "${SystemClock.uptimeMillis() - startedAt} " +
-                                    "size=${software.width}x${software.height}",
-                            )
                         }
                     }
 
@@ -400,56 +385,33 @@ internal class VoiceAssistantOverlay(
         }
     }
 
-    private fun scaleBackdrop(source: Bitmap): Bitmap {
-        val longestSide = max(source.width, source.height)
-        if (longestSide <= MAX_BLUR_SOURCE_WIDTH) return source
-        val scale = MAX_BLUR_SOURCE_WIDTH.toFloat() / longestSide
-        val width = (source.width * scale).roundToInt().coerceAtLeast(1)
-        val height = (source.height * scale).roundToInt().coerceAtLeast(1)
-        val scaled = Bitmap.createScaledBitmap(source, width, height, true)
-        source.recycle()
-        return scaled
-    }
-
     private fun animateScreenBackdropTo(
         target: Float,
         duration: Long,
         clearWhenFinished: Boolean = false,
     ) {
         val view = screenBackdrop ?: return
-        screenBackdropAnimator?.cancel()
-        val start = view.alpha
+        view.animate().cancel()
         if (duration <= 0L || !ValueAnimator.areAnimatorsEnabled()) {
             view.alpha = target
-            if (clearWhenFinished && target <= 0.001f) view.clearBackdrop()
+            if (clearWhenFinished) view.clearBackdrop()
             return
         }
-        screenBackdropAnimator =
-            ValueAnimator.ofFloat(start, target).apply {
-                this.duration = duration
-                interpolator = LinearInterpolator()
-                addUpdateListener { animation ->
-                    view.alpha = animation.animatedValue as Float
-                }
-                addListener(
-                    object : AnimatorListenerAdapter() {
-                        override fun onAnimationEnd(animation: Animator) {
-                            screenBackdropAnimator = null
-                            if (clearWhenFinished && target <= 0.001f) {
-                                view.clearBackdrop()
-                            }
-                        }
-                    },
-                )
-                start()
+        view.animate()
+            .alpha(target)
+            .setDuration(duration)
+            .setInterpolator(LinearInterpolator())
+            .withEndAction {
+                if (clearWhenFinished && !screenBlurActive) view.clearBackdrop()
             }
+            .start()
     }
 
     private fun releaseScreenBackdrop() {
+        screenBlurActive = false
         screenCaptureGeneration++
-        screenBackdropAnimator?.cancel()
-        screenBackdropAnimator = null
         val view = screenBackdrop ?: return
+        view.animate().cancel()
         screenBackdrop = null
         runCatching { windowManager?.removeView(view) }
         view.clearBackdrop()
@@ -530,7 +492,15 @@ internal class VoiceAssistantOverlay(
         view.addOnAttachStateChangeListener(
             object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(attachedView: View) {
-                    if (root === attachedView) rootHasAttached = true
+                    if (root !== attachedView) return
+                    rootHasAttached = true
+                    // Apply the latest state before the first draw, including transcript updates
+                    // received between addView and attachment.
+                    if (reveal && visible) {
+                        view.prepareForShow()
+                        applyRequestedState(view)
+                        view.playEntrance()
+                    }
                 }
 
                 override fun onViewDetachedFromWindow(detachedView: View) {
@@ -539,6 +509,7 @@ internal class VoiceAssistantOverlay(
                     rootHasAttached = false
                     visible = false
                     cancelPendingExit()
+                    releaseScreenBackdrop()
                     runCatching { view.releaseBackdrop() }
                 }
             },
@@ -573,15 +544,6 @@ internal class VoiceAssistantOverlay(
                 "overlay attached attachMs=${SystemClock.uptimeMillis() - requestedAt} " +
                     "attempt=$attempt reveal=$reveal",
             )
-            if (reveal) {
-                view.post {
-                    if (root === view && visible) {
-                        view.prepareForShow()
-                        view.playEntrance()
-                        applyRequestedState(view)
-                    }
-                }
-            }
         }.getOrElse { error ->
             Log.w(
                 TAG,
@@ -596,7 +558,10 @@ internal class VoiceAssistantOverlay(
                     ATTACH_RETRY_DELAY_MS,
                 )
             } else {
-                if (request == attachRequest) visible = false
+                if (request == attachRequest) {
+                    visible = false
+                    releaseScreenBackdrop()
+                }
                 view.releaseBackdrop()
             }
         }
@@ -634,7 +599,6 @@ internal class VoiceAssistantOverlay(
         const val TAG = "VoiceHelperOverlay"
         const val MAX_ATTACH_ATTEMPTS = 1
         const val ATTACH_RETRY_DELAY_MS = 64L
-        const val MAX_BLUR_SOURCE_WIDTH = 960
         const val BACKDROP_ENTER_MS = 150L
         const val BACKDROP_EXIT_MS = 220L
     }
@@ -1139,6 +1103,7 @@ private class MistGlassIslandView(
     }
 
     fun releaseBackdrop() {
+        islandGlass.discardDisplayList()
         backdropPaint.shader = null
         backdropEffect = null
         backdropNode?.discardDisplayList()
@@ -1228,6 +1193,12 @@ private class MistGlassIslandView(
         }
     }
 
+    // The glass stays fixed while the microphone animates over it.
+    private val islandGlass = RenderNode("voice-island-glass")
+    private val cachedIslandBounds = RectF()
+    private val islandClip = Path()
+    private var buttonGradient: RadialGradient? = null
+
     private fun drawVoiceIsland(
         canvas: Canvas,
         bounds: RectF,
@@ -1236,7 +1207,28 @@ private class MistGlassIslandView(
     ) {
         val unit = bounds.width() / 520f
         if (unit <= 0f || bounds.height() <= 0f) return
-        drawReferenceGlass(canvas, bounds, bounds.height() / 2f)
+        if (cachedIslandBounds != bounds) {
+            cachedIslandBounds.set(bounds)
+            islandClip.rewind()
+            val radius = bounds.height() / 2f
+            islandClip.addRoundRect(bounds, radius, radius, Path.Direction.CW)
+            islandGlass.discardDisplayList()
+            buttonGradient = null
+        }
+        if (canvas.isHardwareAccelerated) {
+            if (!islandGlass.hasDisplayList()) {
+                islandGlass.setPosition(0, 0, width, height)
+                val recording = islandGlass.beginRecording()
+                try {
+                    drawReferenceGlass(recording, bounds, bounds.height() / 2f)
+                } finally {
+                    islandGlass.endRecording()
+                }
+            }
+            canvas.drawRenderNode(islandGlass)
+        } else {
+            drawReferenceGlass(canvas, bounds, bounds.height() / 2f)
+        }
 
         val cy = bounds.centerY()
         val micX = bounds.left + 44f * unit
@@ -1256,21 +1248,12 @@ private class MistGlassIslandView(
         }
         canvas.restoreToCount(micSave)
 
-        val clip = canvas.save()
-        val glassClip =
-            Path().apply {
-                addRoundRect(
-                    bounds,
-                    bounds.height() / 2f,
-                    bounds.height() / 2f,
-                    Path.Direction.CW,
-                )
-            }
-        canvas.clipPath(glassClip)
         if (transcript.isNotBlank()) {
+            val clip = canvas.save()
+            canvas.clipPath(islandClip)
             drawIslandTranscript(canvas, bounds, transcript, unit)
+            canvas.restoreToCount(clip)
         }
-        canvas.restoreToCount(clip)
     }
 
     private fun drawCompactMic(
@@ -1449,9 +1432,9 @@ private class MistGlassIslandView(
 
     private fun drawReferenceButton(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
         referencePaint.alpha = 255
-        referencePaint.shader = RadialGradient(cx - radius * 0.25f, cy - radius * 0.65f, radius * 1.8f,
+        referencePaint.shader = buttonGradient ?: RadialGradient(cx - radius * 0.25f, cy - radius * 0.65f, radius * 1.8f,
             intArrayOf(Color.argb(220, 139, 145, 163), Color.argb(210, 87, 93, 112), Color.argb(230, 108, 114, 132)),
-            floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP)
+            floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP).also { buttonGradient = it }
         canvas.drawCircle(cx, cy, radius, referencePaint)
         referencePaint.shader = null
         referencePaint.style = Paint.Style.STROKE

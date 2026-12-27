@@ -12,6 +12,10 @@
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="com.dongpiandi.videopro.permission.VOICE_SEARCH" />
+    <permission
+        android:name="com.dongpiandi.voicehelper.permission.FOREGROUND_CONTROL"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.dongpiandi.voicehelper.permission.FOREGROUND_CONTROL" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />

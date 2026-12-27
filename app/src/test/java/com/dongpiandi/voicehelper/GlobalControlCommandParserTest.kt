@@ -21,7 +21,7 @@ class GlobalControlCommandParserTest {
         assertEquals(GlobalControlAction.VOLUME_UP, GlobalControlCommandParser.parse("大声点"))
         assertEquals(GlobalControlAction.VOLUME_DOWN, GlobalControlCommandParser.parse("音量小点"))
         assertEquals(GlobalControlAction.MUTE, GlobalControlCommandParser.parse("静音"))
-        assertEquals(GlobalControlAction.PLAY_PAUSE, GlobalControlCommandParser.parse("暂停"))
+        assertEquals(GlobalControlAction.PAUSE, GlobalControlCommandParser.parse("暂停"))
         assertEquals(GlobalControlAction.NEXT, GlobalControlCommandParser.parse("下一个视频"))
         assertEquals(GlobalControlAction.REWIND, GlobalControlCommandParser.parse("快退"))
     }

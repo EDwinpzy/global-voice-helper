@@ -58,6 +58,7 @@ internal class VoiceAssistantController(
     private var consumesBackSequence = false
     private var lastFactorySuppressionAt = 0L
     private var liveFootballContext: LiveFootballContext? = null
+    private var foregroundAtVoiceStart: String? = null
 
     private val listeningTimeout =
         Runnable {
@@ -138,6 +139,7 @@ internal class VoiceAssistantController(
         preserveHistory: Boolean = false,
     ) {
         cancelTurn(clearHistory = !preserveHistory)
+        foregroundAtVoiceStart = ForegroundVoiceCommand.currentPackage(context)
         val token = session.injectForTest(text) ?: return
         overlay.showThinking(text)
         answer(text, token)
@@ -226,6 +228,7 @@ internal class VoiceAssistantController(
     }
 
     private fun startListening() {
+        foregroundAtVoiceStart = ForegroundVoiceCommand.currentPackage(context)
         main.removeCallbacks(listeningTimeout)
         main.removeCallbacks(resultTimeout)
         clearDisplayDismiss()
@@ -423,12 +426,30 @@ internal class VoiceAssistantController(
         transcript: String,
         token: Int,
     ): Boolean {
-        val command = ExplicitCommandResolver.resolve(transcript) ?: return false
+        val foreground = foregroundAtVoiceStart
+        val command = ExplicitCommandResolver.resolve(transcript, foreground) ?: return false
+        if (foreground != null && ForegroundVoiceCommand.currentPackage(context) != foreground &&
+            command != ExplicitCommandResolver.resolve(transcript)
+        ) {
+            showFailure(token, context.getString(R.string.assistant_foreground_changed))
+            return true
+        }
         when (command) {
             is ExplicitCommand.ScheduleLiveFootball ->
                 scheduleLiveFootballFallback(token, transcript, command.request)
             is ExplicitCommand.PlayMusic ->
                 launchMusic(token, command.query)
+            is ExplicitCommand.PlayMusicEntry ->
+                finishForegroundControl(token, MusicPlayLauncher.openEntry(context, command.entry, command.query))
+            is ExplicitCommand.ClickVisibleControl ->
+                finishForegroundControl(
+                    token,
+                    foreground != null && ForegroundVoiceCommand.click(context, foreground, command.label),
+                )
+            is ExplicitCommand.ControlForeground ->
+                ForegroundVoiceCommand.dispatch(context, command) { accepted ->
+                    if (isCurrent(token)) finishForegroundControl(token, accepted)
+                }
             is ExplicitCommand.OpenLiveFootball ->
                 launchLiveFootball(token, command.request.query)
             is ExplicitCommand.OpenVideoSearch ->
@@ -442,6 +463,14 @@ internal class VoiceAssistantController(
         }
         Log.i(TAG, "explicit command handled type=${command::class.simpleName}")
         return true
+    }
+
+    private fun finishForegroundControl(token: Int, accepted: Boolean) {
+        if (accepted) {
+            finishExternalLaunch()
+        } else {
+            showFailure(token, context.getString(R.string.assistant_foreground_control_unavailable))
+        }
     }
 
     private fun scheduleReminder(

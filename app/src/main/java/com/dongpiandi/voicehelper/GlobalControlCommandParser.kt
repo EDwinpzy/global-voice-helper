@@ -13,6 +13,10 @@ internal enum class GlobalControlAction {
     VOLUME_UP,
     VOLUME_DOWN,
     MUTE,
+    UNMUTE,
+    TOGGLE_MUTE,
+    PLAY,
+    PAUSE,
     PLAY_PAUSE,
     PREVIOUS,
     NEXT,
@@ -42,9 +46,12 @@ internal object GlobalControlCommandParser {
                 GlobalControlAction.VOLUME_UP,
             listOf("音量减", "调低音量", "音量小点", "小声点", "减小音量") to
                 GlobalControlAction.VOLUME_DOWN,
-            listOf("静音", "取消静音", "切换静音") to GlobalControlAction.MUTE,
-            listOf("播放", "暂停", "暂停播放", "继续播放", "恢复播放", "播放暂停") to
-                GlobalControlAction.PLAY_PAUSE,
+            listOf("静音") to GlobalControlAction.MUTE,
+            listOf("取消静音") to GlobalControlAction.UNMUTE,
+            listOf("切换静音") to GlobalControlAction.TOGGLE_MUTE,
+            listOf("播放", "继续播放", "恢复播放") to GlobalControlAction.PLAY,
+            listOf("暂停", "暂停播放") to GlobalControlAction.PAUSE,
+            listOf("播放暂停") to GlobalControlAction.PLAY_PAUSE,
             listOf(
                 "上一个",
                 "上一个视频",

@@ -29,7 +29,15 @@ internal object GlobalControlExecutor {
             GlobalControlAction.VOLUME_DOWN ->
                 adjustVolume(context, AudioManager.ADJUST_LOWER)
             GlobalControlAction.MUTE ->
+                adjustVolume(context, AudioManager.ADJUST_MUTE)
+            GlobalControlAction.UNMUTE ->
+                adjustVolume(context, AudioManager.ADJUST_UNMUTE)
+            GlobalControlAction.TOGGLE_MUTE ->
                 adjustVolume(context, AudioManager.ADJUST_TOGGLE_MUTE)
+            GlobalControlAction.PLAY ->
+                dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY)
+            GlobalControlAction.PAUSE ->
+                dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_PAUSE)
             GlobalControlAction.PLAY_PAUSE ->
                 dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
             GlobalControlAction.PREVIOUS ->

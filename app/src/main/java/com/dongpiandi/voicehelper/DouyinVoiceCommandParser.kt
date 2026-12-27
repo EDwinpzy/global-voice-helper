@@ -14,6 +14,13 @@ internal enum class DouyinVoiceOperation(
     FAVORITE("favorite"),
     UNFAVORITE("unfavorite"),
     AUTHOR("author"),
+    CLOSE_COMMENT("close_comment"),
+    RECOMMEND("recommend"),
+    LIVE("live"),
+    FAVORITES("favorites"),
+    HISTORY("history"),
+    DANMAKU_ON("danmaku_on"),
+    DANMAKU_OFF("danmaku_off"),
 }
 
 internal data class DouyinVoiceRequest(
@@ -123,6 +130,13 @@ internal object DouyinVoiceCommandParser {
                 ),
             DouyinVoiceOperation.COMMENT to
                 setOf("评论", "打开评论", "看评论", "看看评论", "打开评论区", "进入评论"),
+            DouyinVoiceOperation.CLOSE_COMMENT to setOf("关闭评论", "关闭评论区", "收起评论"),
+            DouyinVoiceOperation.RECOMMEND to setOf("切到推荐", "打开推荐", "回到推荐"),
+            DouyinVoiceOperation.LIVE to setOf("看直播", "打开直播", "切到直播"),
+            DouyinVoiceOperation.FAVORITES to setOf("打开我的收藏", "看我的收藏", "查看收藏"),
+            DouyinVoiceOperation.HISTORY to setOf("看历史记录", "打开历史记录", "观看历史"),
+            DouyinVoiceOperation.DANMAKU_ON to setOf("打开弹幕", "开启弹幕"),
+            DouyinVoiceOperation.DANMAKU_OFF to setOf("关闭弹幕", "隐藏弹幕"),
             DouyinVoiceOperation.FAVORITE to
                 setOf("收藏", "收藏视频", "收藏这个视频", "加收藏", "打开收藏"),
             DouyinVoiceOperation.UNFAVORITE to
@@ -139,12 +153,13 @@ internal object DouyinVoiceCommandParser {
                 ),
         )
 
-    fun parse(transcript: String): DouyinVoiceRequest? {
+    fun parse(transcript: String, inForeground: Boolean = false): DouyinVoiceRequest? {
         val input = transcript.trim().replace(Regex("\\s+"), " ")
         if (input.length < 3) return null
 
-        val match = appScopedCommand.matchEntire(input) ?: return null
-        var rest = match.groupValues[1].trim()
+        val match = appScopedCommand.matchEntire(input)
+        if (match == null && !inForeground) return null
+        var rest = match?.groupValues?.get(1)?.trim() ?: input
         rest = trimQueryEdges(rest)
         if (rest.isEmpty()) return null
 
@@ -159,6 +174,7 @@ internal object DouyinVoiceCommandParser {
                 openFirstResult = prefix.openFirstResult,
             )
         }
+        if (match == null && !rest.startsWith("播放")) return null
         playPrefixes.firstOrNull { rest.startsWith(it.text) }?.let { prefix ->
             return buildSearchRequest(
                 rawQuery = rest.removePrefix(prefix.text),

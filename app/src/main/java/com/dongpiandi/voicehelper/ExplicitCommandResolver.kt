@@ -12,6 +12,16 @@ internal sealed interface ExplicitCommand {
         val query: String,
     ) : ExplicitCommand
 
+    data class PlayMusicEntry(val entry: String, val query: String? = null) : ExplicitCommand
+
+    data class ClickVisibleControl(val label: String) : ExplicitCommand
+
+    data class ControlForeground(
+        val packageName: String,
+        val operation: String,
+        val argument: String? = null,
+    ) : ExplicitCommand
+
     data class OpenLiveFootball(
         val request: LiveFootballRequest,
     ) : ExplicitCommand
@@ -68,7 +78,7 @@ internal object ExplicitCommandResolver {
             "如何设置",
         )
 
-    fun resolve(transcript: String): ExplicitCommand? {
+    fun resolve(transcript: String, foregroundPackage: String? = null): ExplicitCommand? {
         val input = transcript.trim()
         if (input.isEmpty()) return null
         val normalized = input.lowercase(Locale.ROOT)
@@ -81,15 +91,21 @@ internal object ExplicitCommandResolver {
         DouyinVoiceCommandParser.parse(input)?.let { request ->
             return ExplicitCommand.ControlDouyin(request)
         }
+        if (foregroundPackage == ForegroundVoiceCommand.DOUYIN ||
+            foregroundPackage == ForegroundVoiceCommand.QIUJI
+        ) {
+            ForegroundVoiceCommand.resolve(input, foregroundPackage)?.let { return it }
+        }
         MusicPlayCommandParser.parse(
             input,
             allowImplicitMusic = MusicPlayCommandParser.looksLikeImplicitArtistTitle(input),
         )?.let { query ->
-            return ExplicitCommand.PlayMusic(query)
+            return ForegroundVoiceCommand.resolve(input, foregroundPackage) ?: ExplicitCommand.PlayMusic(query)
         }
         LiveFootballCommandParser.parse(input)?.let { request ->
             return ExplicitCommand.OpenLiveFootball(request)
         }
+        ForegroundVoiceCommand.resolve(input, foregroundPackage)?.let { return it }
         VideoSearchCommandParser.parse(input)?.let { request ->
             return ExplicitCommand.OpenVideoSearch(request)
         }

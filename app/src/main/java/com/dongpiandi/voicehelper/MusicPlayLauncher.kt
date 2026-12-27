@@ -11,6 +11,7 @@ internal object MusicPlayLauncher {
     private const val MUSIC_PACKAGE = "top.izuna.foliamajor"
     private const val ENTRY_ACTIVITY = "top.izuna.foliamajor.EntryActivity"
     private const val ACTION_VOICE_PLAY = "top.izuna.foliamajor.action.VOICE_PLAY"
+    private const val ACTION_VOICE_COMMAND = "top.izuna.foliamajor.action.VOICE_COMMAND_V1"
     private const val EXTRA_QUERY = "query"
     private const val MAX_QUERY_LENGTH = 80
     private const val TAG = "VoiceHelperMusicPlay"
@@ -22,12 +23,21 @@ internal object MusicPlayLauncher {
         val normalized = query.trim().take(MAX_QUERY_LENGTH)
         if (normalized.isEmpty()) return false
 
-        val intent =
-            Intent(ACTION_VOICE_PLAY)
-                .setComponent(ComponentName(MUSIC_PACKAGE, ENTRY_ACTIVITY))
-                .putExtra(EXTRA_QUERY, normalized)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return launch(context, Intent(ACTION_VOICE_PLAY).putExtra(EXTRA_QUERY, normalized))
+    }
 
+    fun openEntry(context: Context, entry: String, query: String?): Boolean =
+        launch(
+            context,
+            Intent(ACTION_VOICE_COMMAND)
+                .putExtra("operation", "PLAY_ENTRY")
+                .putExtra("entry", entry)
+                .putExtra(EXTRA_QUERY, query?.take(MAX_QUERY_LENGTH)),
+        )
+
+    private fun launch(context: Context, intent: Intent): Boolean {
+        intent.setComponent(ComponentName(MUSIC_PACKAGE, ENTRY_ACTIVITY))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         return try {
             context.startActivity(intent)
             true

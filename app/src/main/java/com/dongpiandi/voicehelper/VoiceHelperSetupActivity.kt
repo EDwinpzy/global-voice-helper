@@ -18,15 +18,35 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.dongpiandi.voicehelper.assistant.AssistantConfig
 import com.dongpiandi.voicehelper.assistant.AssistantConfigStore
+import com.dongpiandi.voicehelper.assistant.AssistantRoute
+import com.dongpiandi.voicehelper.assistant.CodexMcpConfig
+import com.dongpiandi.voicehelper.assistant.CodexMcpConnectionTester
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class VoiceHelperSetupActivity : Activity() {
     private val configStore by lazy { AssistantConfigStore(this) }
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var routeGroup: RadioGroup
+    private lateinit var currentRouteOption: RadioButton
+    private lateinit var pcCodexRouteOption: RadioButton
+    private lateinit var currentApiFields: LinearLayout
+    private lateinit var pcCodexFields: LinearLayout
     private lateinit var baseUrlInput: EditText
     private lateinit var apiKeyInput: EditText
+    private lateinit var codexMcpEndpointInput: EditText
+    private lateinit var codexMcpTokenInput: EditText
+    private lateinit var testConnectionButton: Button
     private lateinit var statusView: TextView
     private lateinit var conflictView: TextView
 
@@ -56,6 +76,11 @@ class VoiceHelperSetupActivity : Activity() {
             ScheduledReminderScheduler.rescheduleAll(this)
         }
         refreshStatus()
+    }
+
+    override fun onDestroy() {
+        ioScope.cancel()
+        super.onDestroy()
     }
 
     override fun onRequestPermissionsResult(
@@ -119,7 +144,8 @@ class VoiceHelperSetupActivity : Activity() {
             text(
                 value =
                     "输入框内只做原厂语音听写；没有输入框时显示自有语音助手界面，" +
-                        "识别继续使用原厂 AIUI，回答使用自定义大模型并由原厂 TTS 播报。",
+                        "识别继续使用原厂 AIUI，可由当前模型接口或电脑 Codex 执行，" +
+                        "结果仍由原厂 TTS 播报。",
                 size = 21f,
                 color = Color.argb(185, 255, 255, 255),
             ).apply {
@@ -156,8 +182,59 @@ class VoiceHelperSetupActivity : Activity() {
         column.addView(conflictView)
 
         column.addView(
-            sectionTitle("大模型接口").apply {
+            sectionTitle("助手执行路径").apply {
                 setPadding(0, dp(28), 0, dp(12))
+            },
+        )
+        routeGroup =
+            RadioGroup(this).apply {
+                orientation = RadioGroup.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+        currentRouteOption =
+            radioButton("当前模型接口").apply {
+                id = View.generateViewId()
+            }
+        pcCodexRouteOption =
+            radioButton("电脑 Codex").apply {
+                id = View.generateViewId()
+            }
+        routeGroup.addView(
+            currentRouteOption,
+            RadioGroup.LayoutParams(
+                RadioGroup.LayoutParams.WRAP_CONTENT,
+                RadioGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                rightMargin = dp(28)
+            },
+        )
+        routeGroup.addView(
+            pcCodexRouteOption,
+            RadioGroup.LayoutParams(
+                RadioGroup.LayoutParams.WRAP_CONTENT,
+                RadioGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        column.addView(routeGroup)
+        column.addView(
+            text(
+                value =
+                    "两条路径都固定使用 group/global-voice-helper，不提供模型选择。" +
+                        "输入框听写始终只走原厂 AIUI，不受这里的选择影响。",
+                size = 16f,
+                color = Color.argb(135, 255, 255, 255),
+            ).apply {
+                setPadding(dp(4), dp(8), dp(4), dp(14))
+            },
+        )
+
+        currentApiFields =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+        currentApiFields.addView(
+            sectionTitle("当前模型接口").apply {
+                setPadding(0, dp(8), 0, dp(12))
             },
         )
         baseUrlInput =
@@ -166,7 +243,7 @@ class VoiceHelperSetupActivity : Activity() {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
                 action = EditorInfo.IME_ACTION_NEXT,
             )
-        column.addView(baseUrlInput, fieldParams())
+        currentApiFields.addView(baseUrlInput, fieldParams())
         apiKeyInput =
             input(
                 hint = "API Key（加密保存在本机）",
@@ -175,19 +252,60 @@ class VoiceHelperSetupActivity : Activity() {
                         InputType.TYPE_TEXT_VARIATION_PASSWORD,
                 action = EditorInfo.IME_ACTION_DONE,
             )
-        column.addView(apiKeyInput, fieldParams())
-        column.addView(
+        currentApiFields.addView(apiKeyInput, fieldParams())
+        currentApiFields.addView(
             text(
                 value =
-                    "模型为 group/global-voice-helper，不做自动兜底；" +
-                        "请求使用 Responses API 并启用 " +
-                        "最多两次 web_search，密钥不会写入安装包或日志。",
+                    "保持现有 Responses API 行为，最多两次 web_search。" +
+                        "明确命令和设备动作仍由电视本地执行；接口不可用时不会切到电脑 Codex。",
                 size = 16f,
                 color = Color.argb(135, 255, 255, 255),
             ).apply {
                 setPadding(dp(4), dp(2), dp(4), dp(16))
             },
         )
+        column.addView(currentApiFields)
+
+        pcCodexFields =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+        pcCodexFields.addView(
+            sectionTitle("电脑 Codex（Magpie）").apply {
+                setPadding(0, dp(8), 0, dp(12))
+            },
+        )
+        codexMcpEndpointInput =
+            input(
+                hint = "电脑地址，例如 http://电脑局域网IP:3425",
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+                action = EditorInfo.IME_ACTION_NEXT,
+            )
+        pcCodexFields.addView(codexMcpEndpointInput, fieldParams())
+        codexMcpTokenInput =
+            input(
+                hint = "Magpie MCP 专用访问令牌（加密保存在本机）",
+                inputType =
+                    InputType.TYPE_CLASS_TEXT or
+                        InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                action = EditorInfo.IME_ACTION_DONE,
+            )
+        pcCodexFields.addView(codexMcpTokenInput, fieldParams())
+        pcCodexFields.addView(
+            text(
+                value =
+                    "无输入框的助手请求全部交给电脑上的 Magpie 插件，由后台 Codex 执行；" +
+                        "Codex 自己用 ADB 操作电脑端指定的投影仪。电脑离线或失败时直接报错，" +
+                        "不会切回当前模型接口，也不会在电视上重复执行动作。",
+                size = 16f,
+                color = Color.argb(135, 255, 255, 255),
+            ).apply {
+                setPadding(dp(4), dp(2), dp(4), dp(16))
+            },
+        )
+        column.addView(pcCodexFields)
+        currentRouteOption.isChecked = true
+        routeGroup.setOnCheckedChangeListener { _, _ -> updateRouteVisibility() }
 
         val actionRow1 =
             LinearLayout(this).apply {
@@ -195,9 +313,14 @@ class VoiceHelperSetupActivity : Activity() {
                 gravity = Gravity.START
             }
         actionRow1.addView(
-            action("保存配置", primary = true) { saveConfiguration() },
+            action("保存并切换", primary = true) { saveConfiguration() },
             actionParams(),
         )
+        testConnectionButton =
+            action("测试电脑连接") { testCodexConnection() }.apply {
+                visibility = View.GONE
+            }
+        actionRow1.addView(testConnectionButton, actionParams())
         actionRow1.addView(
             action("允许麦克风") { requestMicrophone() },
             actionParams(),
@@ -245,26 +368,98 @@ class VoiceHelperSetupActivity : Activity() {
     }
 
     private fun loadConfig() {
-        val config =
-            try {
-                configStore.get()
-            } catch (_: Exception) {
-                Toast.makeText(this, "安全配置存储不可用", Toast.LENGTH_SHORT).show()
-                return
-            }
+        val route: AssistantRoute
+        val config: AssistantConfig
+        val codexConfig: CodexMcpConfig
+        try {
+            route = configStore.getRoute()
+            config = configStore.get()
+            codexConfig = configStore.getCodexMcpConfig()
+        } catch (_: Exception) {
+            Toast.makeText(this, "安全配置存储不可用", Toast.LENGTH_SHORT).show()
+            return
+        }
         baseUrlInput.setText(config.baseUrl)
         apiKeyInput.setText(config.apiKey)
+        codexMcpEndpointInput.setText(codexConfig.endpoint)
+        codexMcpTokenInput.setText(codexConfig.accessToken)
+        routeGroup.check(
+            when (route) {
+                AssistantRoute.CURRENT_API -> currentRouteOption.id
+                AssistantRoute.PC_CODEX -> pcCodexRouteOption.id
+            },
+        )
+        updateRouteVisibility()
+    }
+
+    private fun selectedRoute(): AssistantRoute =
+        if (pcCodexRouteOption.isChecked) {
+            AssistantRoute.PC_CODEX
+        } else {
+            AssistantRoute.CURRENT_API
+        }
+
+    private fun updateRouteVisibility() {
+        if (!::currentApiFields.isInitialized || !::pcCodexFields.isInitialized) return
+        val usePcCodex = selectedRoute() == AssistantRoute.PC_CODEX
+        currentApiFields.visibility = if (usePcCodex) View.GONE else View.VISIBLE
+        pcCodexFields.visibility = if (usePcCodex) View.VISIBLE else View.GONE
+        if (::testConnectionButton.isInitialized) {
+            testConnectionButton.visibility = if (usePcCodex) View.VISIBLE else View.GONE
+        }
     }
 
     private fun saveConfiguration() {
-        val baseUrl = baseUrlInput.text?.toString().orEmpty()
-        val apiKey = apiKeyInput.text?.toString().orEmpty()
+        val route = selectedRoute()
         try {
-            configStore.save(baseUrl, apiKey)
-            Toast.makeText(this, "配置已保存", Toast.LENGTH_SHORT).show()
+            when (route) {
+                AssistantRoute.CURRENT_API -> {
+                    configStore.save(
+                        baseUrlInput.text?.toString().orEmpty(),
+                        apiKeyInput.text?.toString().orEmpty(),
+                    )
+                    configStore.saveRoute(route)
+                }
+                AssistantRoute.PC_CODEX -> {
+                    configStore.saveCodexMcpConfig(
+                        codexMcpEndpointInput.text?.toString().orEmpty(),
+                        codexMcpTokenInput.text?.toString().orEmpty(),
+                    )
+                    configStore.saveRoute(route)
+                }
+            }
+            val message =
+                when (route) {
+                    AssistantRoute.CURRENT_API -> "已保存，当前使用模型接口"
+                    AssistantRoute.PC_CODEX -> "已保存，当前使用电脑 Codex"
+                }
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
             refreshStatus()
         } catch (error: Exception) {
             Toast.makeText(this, error.message ?: "配置保存失败", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun testCodexConnection() {
+        val endpoint = codexMcpEndpointInput.text?.toString().orEmpty()
+        val accessToken = codexMcpTokenInput.text?.toString().orEmpty()
+        testConnectionButton.isEnabled = false
+        testConnectionButton.text = "正在测试…"
+        ioScope.launch {
+            val result =
+                CodexMcpConnectionTester(
+                    configProvider = { CodexMcpConfig(endpoint, accessToken) },
+                ).test()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                testConnectionButton.isEnabled = true
+                testConnectionButton.text = "测试电脑连接"
+                Toast.makeText(
+                    this@VoiceHelperSetupActivity,
+                    result.message,
+                    if (result.ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
+                ).show()
+            }
         }
     }
 
@@ -315,22 +510,36 @@ class VoiceHelperSetupActivity : Activity() {
                 PackageManager.PERMISSION_GRANTED
         val serviceEnabled = VoiceHelperAccess.isEnabled(this)
         val vendorReady = VoiceHelperAccess.canUseVendorEngine(this)
+        val route =
+            try {
+                configStore.getRoute()
+            } catch (_: Exception) {
+                null
+            }
         val configured =
             try {
-                configStore.isConfigured()
+                route?.let(configStore::isConfigured) ?: false
             } catch (_: Exception) {
                 false
+            }
+        val routeLabel =
+            when (route) {
+                AssistantRoute.CURRENT_API -> "当前模型接口"
+                AssistantRoute.PC_CODEX -> "电脑 Codex"
+                null -> "不可用"
             }
         val exactAlarmReady = ScheduledLiveFootballScheduler.canScheduleExactAlarms(this)
         statusView.text =
             buildString {
+                append(statusLine("执行路径（$routeLabel）", route != null))
+                append('\n')
                 append(statusLine("麦克风", microphoneGranted))
                 append('\n')
                 append(statusLine("无障碍服务", serviceEnabled))
                 append('\n')
                 append(statusLine("原厂识别与 TTS", vendorReady))
                 append('\n')
-                append(statusLine("大模型配置", configured))
+                append(statusLine("当前路径配置", configured))
                 append('\n')
                 append(statusLine("精确定时", exactAlarmReady))
             }
@@ -367,6 +576,38 @@ class VoiceHelperSetupActivity : Activity() {
                     setColor(Color.argb(24, 255, 255, 255))
                     setStroke(dp(1), Color.argb(60, 255, 255, 255))
                 }
+        }
+
+    private fun radioButton(label: String): RadioButton =
+        RadioButton(this).apply {
+            text = label
+            textSize = 20f
+            setTextColor(
+                ColorStateList(
+                    arrayOf(
+                        intArrayOf(android.R.attr.state_checked),
+                        intArrayOf(),
+                    ),
+                    intArrayOf(
+                        Color.WHITE,
+                        Color.argb(205, 255, 255, 255),
+                    ),
+                ),
+            )
+            buttonTintList =
+                ColorStateList(
+                    arrayOf(
+                        intArrayOf(android.R.attr.state_checked),
+                        intArrayOf(),
+                    ),
+                    intArrayOf(
+                        ACCENT,
+                        Color.argb(150, 255, 255, 255),
+                    ),
+                )
+            setPadding(dp(10), dp(8), dp(18), dp(8))
+            isFocusable = true
+            isFocusableInTouchMode = true
         }
 
     private fun action(

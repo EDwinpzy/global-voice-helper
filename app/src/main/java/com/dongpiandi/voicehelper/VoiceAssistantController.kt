@@ -12,10 +12,11 @@ import com.dongpiandi.voice.core.SystemDictationRecognizer
 import com.dongpiandi.voice.core.SystemDictationRecognizerFactory
 import com.dongpiandi.voice.core.VendorAssistantSuppressor
 import com.dongpiandi.voicehelper.assistant.AssistantAction
+import com.dongpiandi.voicehelper.assistant.AssistantClientRouter
 import com.dongpiandi.voicehelper.assistant.AssistantConfigStore
+import com.dongpiandi.voicehelper.assistant.AssistantConfigurationException
 import com.dongpiandi.voicehelper.assistant.ChatResult
 import com.dongpiandi.voicehelper.assistant.ConversationHistory
-import com.dongpiandi.voicehelper.assistant.OpenAiChatClient
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -41,8 +42,8 @@ internal class VoiceAssistantController(
     private val recognizerFactory: () -> SystemDictationRecognizer = {
         SystemDictationRecognizerFactory.create(context)
     },
-    private val chatClient: OpenAiChatClient =
-        OpenAiChatClient(AssistantConfigStore(context)),
+    private val chatClient: AssistantClientRouter =
+        AssistantClientRouter(AssistantConfigStore(context)),
     private val tts: VendorTtsClient = VendorTtsClient(context),
     private val factorySuppressor: VendorAssistantSuppressor =
         VendorAssistantSuppressor(context),
@@ -336,7 +337,14 @@ internal class VoiceAssistantController(
             fail(context.getString(R.string.assistant_no_speech))
             return
         }
-        if (runExplicitCommand(transcript, token)) {
+        val route =
+            try {
+                chatClient.currentRoute()
+            } catch (_: AssistantConfigurationException) {
+                showFailure(token, context.getString(R.string.assistant_unavailable))
+                return
+            }
+        if (chatClient.allowsLocalExplicitCommands(route) && runExplicitCommand(transcript, token)) {
             return
         }
         answerJob?.cancel()
@@ -344,7 +352,7 @@ internal class VoiceAssistantController(
             scope.launch {
                 try {
                     val requestStartedAt = SystemClock.elapsedRealtime()
-                    val result = chatClient.complete(transcript, history.snapshot())
+                    val result = chatClient.complete(route, transcript, history.snapshot())
                     if (!isCurrent(token)) return@launch
                     if (result.model.isBlank() || result.answer.isBlank()) {
                         showFailure(token, result.answer.ifBlank {
@@ -352,7 +360,11 @@ internal class VoiceAssistantController(
                         })
                         return@launch
                     }
-                    handleModelResult(token, transcript, result)
+                    if (chatClient.allowsAndroidActions(route)) {
+                        handleModelResult(token, transcript, result)
+                    } else {
+                        showModelAnswer(token, transcript, result)
+                    }
                     Log.i(
                         TAG,
                         "assistant answered model=${result.model} " +

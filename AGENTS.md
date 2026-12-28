@@ -5,6 +5,7 @@
 - **Build:** `.\gradlew.bat :app:assembleDebug`
 - **Test:** `.\gradlew.bat :voice-core:testDebugUnitTest :app:testDebugUnitTest`
 - **Static check:** `.\gradlew.bat :voice-core:lintDebug :app:lintDebug`
+- **Magpie plugin tests:** From `pc/voice-codex`, run `bun test`.
 - **Generated / ignored:** `.gradle/`, `.kotlin/`, `**/build/`, `**/.cxx/`,
   `local.properties`, `*.apk`, `*.aab`, `*.jks`, `*.keystore`, `.env`, `.env.*`,
   captured audio, screenshots and local data files
@@ -19,8 +20,8 @@
   Android release product.
 - **Experimental / legacy / verification entries:** `app/src/debug/` and
   `app/src/testDebug/` are debug-only QA/benchmark sources, not a separate release entry.
-- **Multi-stack boundary:** Android-only Gradle project; `app/` and `voice-core/` are
-  compiled into the same APK.
+- **Multi-stack boundary:** `app/` and `voice-core/` are compiled into the same APK.
+  `pc/voice-codex/` is the optional local Magpie plugin and is installed separately.
 
 # Repository Instructions
 

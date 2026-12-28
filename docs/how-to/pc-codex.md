@@ -6,6 +6,7 @@
 
 1. 确认 Magpie 本机网关的 `/v1/responses` 可调用 `group/global-voice-helper`，且电脑安装了原生 Codex CLI 和 Android Platform Tools。插件默认使用本机 Magpie 的默认端口。
 2. 给启动 Magpie 的 Windows 用户设置 `VOICE_CODEX_PROJECTOR_SERIAL`，值取自电脑上 `adb devices` 列出的目标投影仪。可用 `VOICE_CODEX_EXECUTABLE` 指定原生 Codex 可执行文件，用 `VOICE_CODEX_ADB_DIR` 指定 Platform Tools 目录。Magpie 需重新启动才能继承新的用户环境变量。
+   如果已启动的 Magpie 桌面进程没有继承新的用户环境变量，也可在 `~/.config/magpie/plugin-work/voice-codex/projector.env` 写入 `VOICE_CODEX_PROJECTOR_SERIAL=<投影仪序列号>`；插件进程环境变量优先，配置文件作为兜底，重启 Magpie 后生效。
 3. 将下面命令中的 `magpie` 换成正在使用的 Magpie CLI（Windows 可使用 `magpie.com`）。在稳定 checkout 根目录执行。
 
 ```powershell

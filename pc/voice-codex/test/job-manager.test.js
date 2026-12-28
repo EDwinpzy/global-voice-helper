@@ -399,4 +399,25 @@ describe("voice Codex job manager", () => {
     expect(reused.status).toBe("interrupted");
     expect(reused.errorCode).toBe("HOST_RESTARTED");
   });
+
+  test("reads projector serial from stateDir projector.env when process env is inherited stale", async () => {
+    const harness = await createHarness();
+    await writeFile(path.join(harness.stateDir, "projector.env"), "VOICE_CODEX_PROJECTOR_SERIAL=192.168.1.47:5555\n");
+    const manager = await createJobManager({
+      stateDir: harness.stateDir,
+      runner: harness.runner,
+      jobTimeoutMs: 5_000
+    });
+    const requestId = "file-serial-test";
+    const prompt = "只做只读检查";
+    const started = await manager.start({ requestId, prompt, history: [] });
+    expect(started.status).toBe("running");
+    await waitFor(async () => {
+      const status = await manager.get({ requestId });
+      return TERMINAL_STATUSES.has(status.status);
+    });
+    const result = await manager.get({ requestId });
+    expect(result.status).toBe("succeeded");
+    expect(harness.capturedSpawns[0].command.join(" ")).toContain("-s 192.168.1.47:5555");
+  });
 });

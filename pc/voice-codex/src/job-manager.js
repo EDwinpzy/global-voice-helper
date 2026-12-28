@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { VoiceCodexError, errorMessage } from "./errors.js";
@@ -32,6 +32,21 @@ function assertIntegerOption(value, name, minimum, maximum) {
     throw new TypeError(`${name} must be an integer between ${minimum} and ${maximum}`);
   }
   return value;
+}
+
+async function readProjectorSerialFile(stateDir) {
+  try {
+    const content = await readFile(path.join(stateDir, "projector.env"), "utf8");
+    for (const line of content.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const match = /^VOICE_CODEX_PROJECTOR_SERIAL\s*=\s*(.+)$/.exec(trimmed);
+      if (match) return match[1].trim().replace(/^["']|["']$/g, "");
+    }
+  } catch {
+    return "";
+  }
+  return "";
 }
 
 function sanitizeMessage(value, maximumLength = 2_000) {
@@ -260,15 +275,21 @@ class JobManager {
 
   static async create(options = {}) {
     const env = options.env ?? process.env;
-    const projectorSerial = (options.projectorSerial ?? env.VOICE_CODEX_PROJECTOR_SERIAL ?? "").trim();
-    if (projectorSerial && !/^[a-zA-Z0-9._:-]{1,128}$/.test(projectorSerial)) {
-      throw new VoiceCodexError("INVALID_PROJECTOR_SERIAL", "Invalid projector ADB serial");
-    }
-    const now = options.now ?? Date.now;
     const stateDir =
       options.stateDir ??
       env.VOICE_CODEX_STATE_DIR ??
       path.join(os.homedir(), ".config", "magpie", "plugin-work", "voice-codex");
+    const fileSerial = await readProjectorSerialFile(stateDir);
+    const projectorSerial = (
+      options.projectorSerial ??
+      env.VOICE_CODEX_PROJECTOR_SERIAL ??
+      fileSerial ??
+      ""
+    ).trim();
+    if (projectorSerial && !/^[a-zA-Z0-9._:-]{1,128}$/.test(projectorSerial)) {
+      throw new VoiceCodexError("INVALID_PROJECTOR_SERIAL", "Invalid projector ADB serial");
+    }
+    const now = options.now ?? Date.now;
     const runtimeDir = options.runtimeDir ?? path.join(stateDir, "runs");
     const maxConcurrent = assertIntegerOption(
       options.maxConcurrent ?? readEnvInteger(env.VOICE_CODEX_MAX_CONCURRENT, DEFAULT_MAX_CONCURRENT, 1, 4),

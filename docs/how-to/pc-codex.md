@@ -22,7 +22,7 @@ magpie gateway-key models $voiceKeyId none
 magpie gateway-key mcp $voiceKeyId magpie-tools/voice-codex_voice_codex_start magpie-tools/voice-codex_voice_codex_get magpie-tools/voice-codex_voice_codex_cancel
 ```
 
-限制 Magpie 网关的入站访问范围，允许投影仪连接。HTTP 会明文传输令牌，仅在受信任的隔离局域网使用。插件默认采用 `workspace-write` 沙箱，能否调用 ADB 取决于 Windows 的实际执行策略。用一个普通问题验收问答，再用“打开设置”验收 ADB，按设备实际界面判定成功。
+限制 Magpie 网关的入站访问范围，允许投影仪连接。HTTP 会明文传输令牌，仅在受信任的隔离局域网使用。插件默认采用 `workspace-write` 沙箱，并在 Windows 上使用非提权模式。用一个普通问题验收问答，再用“打开设置”验收 ADB，按设备实际界面判定成功。
 
 ## 投影仪端设置
 

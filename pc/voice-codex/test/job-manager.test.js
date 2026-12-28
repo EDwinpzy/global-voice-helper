@@ -135,6 +135,9 @@ describe("voice Codex job manager", () => {
     expect(metadata.codexArgs).toContain("model_providers.magpie.requires_openai_auth=false");
     expect(metadata.codexArgs).toContain('approval_policy="never"');
     expect(metadata.codexArgs).toContain('sandbox_mode="workspace-write"');
+    if (process.platform === "win32") {
+      expect(metadata.codexArgs).toContain('windows.sandbox="unelevated"');
+    }
     expect(metadata.config).toContain(`model = "${MODEL_ID}"`);
     expect(metadata.config).toContain('base_url = "http://127.0.0.1:3425/v1"');
     expect(metadata.config).toContain("requires_openai_auth = false");

@@ -251,6 +251,9 @@ export function buildCodexArgs(options) {
     `sandbox_mode=${tomlString(sandboxMode)}`,
     "-c",
     "sandbox_workspace_write.network_access=true",
+    ...((options.platform ?? process.platform) === "win32"
+      ? ["-c", 'windows.sandbox="unelevated"']
+      : []),
     "-m",
     MODEL_ID,
     "-C",
@@ -365,7 +368,8 @@ export function createBunCodexRunner(options = {}) {
       prompt: request.prompt,
       workspaceDir,
       sandboxMode,
-      providerBaseUrl
+      providerBaseUrl,
+      platform
     });
     const command = [executable, ...argsPrefix, ...codexArgs];
     let proc;
